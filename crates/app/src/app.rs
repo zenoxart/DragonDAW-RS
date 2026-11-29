@@ -18,6 +18,9 @@ pub struct DragonApp {
     quit_confirmed: bool,
     confirm_quit: bool,
     last_compile: std::time::Instant,
+    /// DRAGON_FRAME_LOG: frame times collected since the last report (total, sections).
+    frames: Vec<(f64, Vec<(&'static str, f64)>)>,
+    frames_since: Option<std::time::Instant>,
 }
 
 /// View key ➡ (title, role, side).
@@ -77,13 +80,43 @@ fn tool_side(key: &str) -> Option<DockSide> {
 }
 
 impl DragonApp {
+    /// DRAGON_FRAME_LOG: every two seconds, how many frames were drawn and how long they took (mean,
+    /// slowest, and where the time of the slowest went).
+    fn frame_log(&mut self, marks: &[(&'static str, f64)], total: f64) {
+        let since = *self.frames_since.get_or_insert_with(std::time::Instant::now);
+        self.frames.push((total, marks.to_vec()));
+        let secs = since.elapsed().as_secs_f64();
+        if secs >= 2.0 {
+            let n = self.frames.len() as f64;
+            let mean = self.frames.iter().map(|f| f.0).sum::<f64>() / n;
+            if let Some(worst) = self.frames.iter().max_by(|a, b| a.0.total_cmp(&b.0)) {
+                let parts: Vec<String> = worst.1.iter().map(|(k, v)| format!("{k} {v:.1}")).collect();
+                eprintln!("frames: {:.1}/s, mean {mean:.1} ms, slowest {:.1} ms ({})", n / secs, worst.0, parts.join(", "));
+            }
+            self.frames.clear();
+            self.frames_since = Some(std::time::Instant::now());
+        }
+    }
+
     pub fn new(cc: &eframe::CreationContext, mut st: State) -> Self {
         redhive_client_framework::runtime::set_repaint_context(&cc.egui_ctx);
         commands::register(&mut st);
         let dock = DockManager::load(&st.ctx.paths);
         let splash = st.settings.show_splash.then(|| Splash::new(&cc.egui_ctx, st.settings.reduced_motion));
         cc.egui_ctx.set_zoom_factor(st.settings.ui_scale.clamp(0.6, 2.5));
-        DragonApp { st, dock, splash, sound_played: false, styled: false, window_title: String::new(), quit_confirmed: false, confirm_quit: false, last_compile: std::time::Instant::now() }
+        DragonApp {
+            st,
+            dock,
+            splash,
+            sound_played: false,
+            styled: false,
+            window_title: String::new(),
+            quit_confirmed: false,
+            confirm_quit: false,
+            last_compile: std::time::Instant::now(),
+            frames: Vec::new(),
+            frames_since: None,
+        }
     }
 
     fn run_command(&mut self, id: &str, ctx: &egui::Context) {
@@ -371,6 +404,17 @@ impl eframe::App for DragonApp {
     }
 
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        let t_frame = std::time::Instant::now();
+        let mut t_mark = t_frame;
+        let mut marks: Vec<(&str, f64)> = Vec::new();
+        let profile = std::env::var_os("DRAGON_FRAME_LOG").is_some();
+        let mut lap = |name: &'static str, marks: &mut Vec<(&'static str, f64)>| {
+            if profile {
+                let now = std::time::Instant::now();
+                marks.push((name, (now - t_mark).as_secs_f64() * 1000.0));
+                t_mark = now;
+            }
+        };
         if std::env::var_os("DRAGON_REPAINT_LOG").is_some() {
             eprintln!("frame {} causes {:?}", ctx.cumulative_pass_nr(), ctx.repaint_causes());
         }
@@ -400,8 +444,11 @@ impl eframe::App for DragonApp {
             self.window_title = title;
         }
 
+        views::widgets::set_live(ctx, self.st.transport().playing || self.st.audio.meters().hot());
         self.handle_input(ctx);
+        lap("input", &mut marks);
         self.pump(ctx);
+        lap("pump", &mut marks);
 
         egui::TopBottomPanel::top("dragon.menu").show(ctx, |ui| self.menu_bar(ui));
         egui::TopBottomPanel::top("dragon.transport").exact_height(46.0).show(ctx, |ui| views::transport::show(ui, &mut self.st));
@@ -419,8 +466,10 @@ impl eframe::App for DragonApp {
             style.tab.focused.bg_fill = theme::PANEL_2;
             egui_dock::DockArea::new(&mut self.dock.state).style(style).show_inside(ui, &mut Viewer { st: &mut self.st });
         });
+        lap("panels", &mut marks);
 
         views::windows::show(ctx, &mut self.st);
+        lap("windows", &mut marks);
         views::quests::show(ctx, &mut self.st);
         crate::tutorial::show(ctx, &mut self.st);
         views::fx_gallery::show(ctx, &mut self.st);
@@ -492,9 +541,15 @@ impl eframe::App for DragonApp {
             }
         }
 
+        lap("rest", &mut marks);
+        if profile {
+            self.frame_log(&marks, t_frame.elapsed().as_secs_f64() * 1000.0);
+        }
         let playing = self.st.transport().playing || self.splash.is_some();
         if playing {
-            ctx.request_repaint();
+            // About 60 frames a second while playing: smooth, and a 144 / 240 Hz screen doesn't make the
+            // whole UI redraw two to four times as often for nothing.
+            ctx.request_repaint_after(std::time::Duration::from_millis(16));
         } else if self.st.audio.meters().hot() {
             // Meters still falling (or a monitored input): a smooth but capped rate.
             ctx.request_repaint_after(std::time::Duration::from_millis(33));

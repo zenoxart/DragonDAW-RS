@@ -49,21 +49,26 @@ pub fn show(ctx: &egui::Context, st: &mut State) {
                 w.default_width(if wide { 980.0 } else { 600.0 }).min_width(480.0).max_height(ctx.screen_rect().height() - 60.0)
             }
         };
-        // The smallest the window may get: wide enough for the panel's widest control and tall enough for
-        // all of the editor (as measured last frame), within the screen.
+        // Fitting: while the window opens (its first few frames) it takes the size its editor needs – wide
+        // enough for the panel's widest control and tall enough for all of it, within the screen. Then the
+        // size is the window's own: it never changes by itself again (content that grows scrolls), and
+        // the user can resize it. "Too tall: as wide as the screen" is decided once – re-deciding it every
+        // frame made the window flip between wide and narrow.
         let need_id = egui::Id::new(("fx.need", m, i));
-        if !full && !own_face {
+        let fit_id = egui::Id::new(("fx.fit", m, i));
+        let (fitted, grown) = ctx.data(|d| d.get_temp::<(u32, bool)>(fit_id)).unwrap_or((0, false));
+        if !full && !own_face && fitted < FIT_FRAMES {
+            let mut grown = grown;
             if let Some([need_w, need_h, win_w]) = ctx.data(|d| d.get_temp::<[f32; 3]>(need_id)) {
                 let screen = ctx.screen_rect();
                 let max_h = screen.height() - 120.0;
-                // Too tall for the screen: as wide as the screen allows, so the sections pack into fewer rows.
-                let grow = if need_h > max_h && win_w < screen.width() - 41.0 { screen.width() - 40.0 } else { 0.0 };
+                grown |= need_h > max_h && win_w < screen.width() - 41.0;
+                let grow = if grown { screen.width() - 40.0 } else { 0.0 };
                 let min_w = need_w.max(grow).clamp(480.0, screen.width() - 40.0);
-                // Never taller than the editor (no empty space under it) and not much wider than its
-                // panel needs; at least as big as the content, within the screen.
                 let h = need_h.min(max_h);
                 w = w.min_width(min_w).max_width((min_w * 1.5).max(720.0).min(screen.width() - 40.0)).min_height(h).max_height(h);
             }
+            ctx.data_mut(|d| d.insert_temp(fit_id, (fitted + 1, grown)));
         }
         let panel_need = egui::Id::new(super::fx_panel::NEED_KEY);
         ctx.data_mut(|d| d.remove::<f32>(panel_need));
@@ -77,6 +82,8 @@ pub fn show(ctx: &egui::Context, st: &mut State) {
         }
         if !open || st.session.project.mixer.get(m).and_then(|c| c.inserts.iter().find(|x| x.id == i)).is_none() {
             st.ui.effect_windows.retain(|w| *w != (m, i));
+            // Opened again later, it fits itself again.
+            ctx.data_mut(|d| d.remove::<(u32, bool)>(fit_id));
             if st.ui.fx_fullscreen == Some((m, i)) {
                 st.ui.fx_fullscreen = None;
                 ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(false));
@@ -425,6 +432,9 @@ fn info_dot(ui: &mut Ui, text: &str, accent: egui::Color32) {
     iresp.on_hover_text(text);
 }
 
+/// Frames an effect window spends fitting itself to its editor after opening.
+const FIT_FRAMES: u32 = 8;
+
 pub(super) fn effect_editor(ui: &mut Ui, st: &mut State, m: Id, i: Id) {
     let Some(ins) = st.session.project.mixer.get(m).and_then(|c| c.inserts.iter().find(|x| x.id == i)).cloned() else { return };
     let gr = st.audio.meters().snapshot().gain_reduction.get(&i).copied().unwrap_or(0.0);
@@ -597,7 +607,9 @@ pub(super) fn effect_editor(ui: &mut Ui, st: &mut State, m: Id, i: Id) {
                 })
             });
         }
-        if time.is_some() && ins.enabled {
+        // Live displays: redrawn while there is something to show (playing, or signal still decaying);
+        // a stopped, silent project lets the window rest.
+        if time.is_some() && ins.enabled && (st.transport().playing || st.audio.meters().hot()) {
             ui.ctx().request_repaint_after(std::time::Duration::from_millis(33));
         }
         if own_face {

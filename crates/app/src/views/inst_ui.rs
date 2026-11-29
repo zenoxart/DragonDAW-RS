@@ -337,7 +337,7 @@ pub fn cinnabar(ui: &mut Ui, st: &mut State, cid: Id, s: SynthParams) {
                 })
             });
         }
-        if time.is_some() {
+        if time.is_some() && super::widgets::live(ui.ctx()) {
             ui.ctx().request_repaint_after(std::time::Duration::from_millis(33));
         }
         ui.add_space(8.0);
@@ -734,7 +734,7 @@ pub fn native(ui: &mut Ui, st: &mut State, cid: Id, np: dragon_engine::instrumen
     unit(ui, st, def, cid, |ui, st| {
         let time = if st.settings.reduced_motion { None } else { Some(ui.input(|i| i.time) as f32) };
         bezel(ui, finish, |ui| native_screen(ui, &np, time, super::fx_mod::phosphor(finish)));
-        if time.is_some() {
+        if time.is_some() && super::widgets::live(ui.ctx()) {
             ui.ctx().request_repaint_after(std::time::Duration::from_millis(40));
         }
         ui.add_space(6.0);

@@ -281,8 +281,10 @@ pub fn draw(p: &egui::Painter, r: Rect, h: &Hero) {
         p.text(Pos2::new(cr.center().x, cr.bottom() + 4.0), egui::Align2::CENTER_TOP, format!("IN {}  OUT {}", fmt(*i), fmt(*o)), egui::FontId::proportional(9.0), CREAM.gamma_multiply(0.85));
     }
     p.text(r.left_top() + Vec2::new(12.0, 6.0), egui::Align2::LEFT_TOP, format!("DRIVE {:.1} dB  ·  FIRE {:.0} %", drive_db, fire_k * 100.0), egui::FontId::proportional(10.0), CREAM);
-    if moving || h.time.is_some() {
-        ctx.request_repaint();
+    if moving {
+        ctx.request_repaint_after(std::time::Duration::from_millis(16));
+    } else if h.time.is_some() && super::widgets::live(&ctx) {
+        ctx.request_repaint_after(std::time::Duration::from_millis(33));
     }
 }
 

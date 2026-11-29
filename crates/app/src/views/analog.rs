@@ -711,8 +711,9 @@ pub fn nameplate(ui: &mut egui::Ui, pl: &Plate) {
     }
     if moving {
         ctx.request_repaint_after(std::time::Duration::from_millis(16));
-    } else if motion && pl.enabled {
-        // Ambient glow only: a slower tick keeps it alive without redrawing at full rate.
+    } else if motion && pl.enabled && l.max(rr) > 1e-4 && super::widgets::live(&ctx) {
+        // Ambient glow only, while signal passes: a slower tick keeps it alive without redrawing at full
+        // rate; in silence the unit rests (no redraws at all).
         ctx.request_repaint_after(std::time::Duration::from_millis(50));
     }
 }

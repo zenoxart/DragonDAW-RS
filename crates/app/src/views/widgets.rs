@@ -1014,3 +1014,16 @@ mod value_tests {
         assert_eq!(value_from_text("abc", 0.0, 1.0, &pct), None);
     }
 }
+
+const LIVE_KEY: &str = "dragon.live";
+
+/// Sets, once per frame, whether anything is live: the transport plays or signal is still passing or
+/// decaying. Animated faces and displays only keep redrawing while it is.
+pub fn set_live(ctx: &egui::Context, live: bool) {
+    ctx.data_mut(|d| d.insert_temp(egui::Id::new(LIVE_KEY), live));
+}
+
+/// Whether anything is live this frame (see [`set_live`]); true when nobody set it (tests, previews).
+pub fn live(ctx: &egui::Context) -> bool {
+    ctx.data(|d| d.get_temp::<bool>(egui::Id::new(LIVE_KEY))).unwrap_or(true)
+}

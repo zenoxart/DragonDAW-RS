@@ -471,7 +471,7 @@ pub fn body(ui: &mut Ui, def: &'static EffectDef, params: &BTreeMap<String, f32>
         f.p.circle_filled(c, 10.0 * s, Color32::from_gray(230));
     }
     f.label(f.pt(1052.0, 621.0), &format!("HIGH CUT  {}", fmt_hz(hi)), 13.0, GHOST, egui::Align2::RIGHT_CENTER);
-    if live.time.is_some() && live.enabled {
+    if live.time.is_some() && live.enabled && super::widgets::live(&ctx) {
         ctx.request_repaint_after(std::time::Duration::from_millis(33));
     }
     f.out

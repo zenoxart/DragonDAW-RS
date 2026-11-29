@@ -2300,3 +2300,105 @@ fn undo_history_is_saved_with_the_project_and_reopens() {
     assert_eq!((h2.st.session.project.bpm, h2.st.session.project.meta.name.as_str()), (120.0, "Hist"));
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// What redrawing one effect window costs: building the frame plus tessellating it (what the GPU gets),
+/// and how many triangles that is. `cargo test --release -p dragon-daw effect_window_cost -- --ignored --nocapture`
+#[test]
+#[ignore]
+fn effect_window_cost() {
+    let ids =
+        ["convolver", "shimmer", "freeze", "amp", "vocoder", "freqshift", "autofilter", "volume_shaper", "stutter", "tape_stop", "granular", "lofi", "exciter", "analyzer", "tuner", "ghost", "eq", "compressor", "reverb"];
+    for id in ids {
+        let mut h = Harness::new();
+        h.st.open_effect_on_master(id);
+        let raw = || egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(1920.0, 1080.0))), ..Default::default() };
+        let run = |h: &mut Harness| {
+            let st = &mut h.st;
+            let t = std::time::Instant::now();
+            let out = h.ctx.run(raw(), |ctx| {
+                crate::views::widgets::set_live(ctx, false);
+                crate::views::windows::show(ctx, st)
+            });
+            let build = t.elapsed().as_secs_f64() * 1000.0;
+            let t = std::time::Instant::now();
+            let prims = h.ctx.tessellate(out.shapes, out.pixels_per_point);
+            let tess = t.elapsed().as_secs_f64() * 1000.0;
+            let tris: usize = prims.iter().map(|p| if let egui::epaint::Primitive::Mesh(m) = &p.primitive { m.indices.len() / 3 } else { 0 }).sum();
+            (build, tess, tris, out.viewport_output.values().next().map(|v| v.repaint_delay))
+        };
+        for _ in 0..10 {
+            run(&mut h);
+        }
+        let n = 20;
+        let (mut b, mut t, mut tri, mut d) = (0.0, 0.0, 0, None);
+        for _ in 0..n {
+            let r = run(&mut h);
+            b += r.0;
+            t += r.1;
+            tri = r.2;
+            d = r.3;
+        }
+        println!("{id:14} build {:5.2} ms  tessellate {:5.2} ms  {tri:7} triangles  next repaint {:?}", b / n as f64, t / n as f64, d);
+    }
+}
+
+/// Effect windows keep their size once open: frames at 30 fps over ten seconds, at a laptop's screen
+/// size; the window may settle in its first frames but must not change size after that.
+#[test]
+fn effect_windows_keep_their_size() {
+    let mut moved = Vec::new();
+    for def in dragon_engine::effects::registry() {
+        let mut h = Harness::new();
+        h.st.open_effect_on_master(def.id);
+        let (m, i) = *h.st.ui.effect_windows.last().unwrap();
+        let mut sizes = Vec::new();
+        for f in 0..300 {
+            let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(1440.0, 860.0))), time: Some(f as f64 / 30.0), ..Default::default() };
+            let st = &mut h.st;
+            let _ = h.ctx.run(raw, |ctx| crate::views::windows::show(ctx, st));
+            let r = h.ctx.memory(|mem| mem.area_rect(egui::Id::new(("fx", m, i))));
+            if let Some(r) = r {
+                sizes.push((f, r.size()));
+            }
+        }
+        let settled = sizes.iter().find(|(f, _)| *f >= 15).map(|x| x.1);
+        if let Some(s0) = settled {
+            if let Some((f, s)) = sizes.iter().find(|(f, s)| *f > 15 && (s.x - s0.x).abs() + (s.y - s0.y).abs() > 1.0) {
+                moved.push(format!("{} {:?} -> {:?} at frame {f}", def.id, s0, s));
+            }
+        }
+    }
+    assert!(moved.is_empty(), "windows that changed size by themselves:\n{}", moved.join("\n"));
+}
+
+/// The instrument windows keep their size too.
+#[test]
+fn instrument_windows_keep_their_size() {
+    let (mut moved, mut opened) = (Vec::new(), 0);
+    for cmd in ["add.synth", "add.fm", "add.organ", "add.bass808", "add.ensemble", "add.granular_inst", "add.sampler"] {
+        let mut h = Harness::new();
+        let ctx = h.ctx.clone();
+        if !crate::commands::execute(&mut h.st, cmd, &ctx) {
+            continue;
+        }
+        let Some(&c) = h.st.ui.instrument_windows.last() else { continue };
+        opened += 1;
+        let mut sizes = Vec::new();
+        for f in 0..240 {
+            let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(1440.0, 860.0))), time: Some(f as f64 / 30.0), ..Default::default() };
+            let st = &mut h.st;
+            let _ = h.ctx.run(raw, |ctx| crate::views::windows::show(ctx, st));
+            if let Some(r) = h.ctx.memory(|mem| mem.area_rect(egui::Id::new(("inst", c)))) {
+                sizes.push((f, r.size()));
+            }
+        }
+        if let Some(s0) = sizes.iter().find(|(f, _)| *f >= 15).map(|x| x.1) {
+            if let Some((f, s)) = sizes.iter().find(|(f, s)| *f > 15 && (s.x - s0.x).abs() + (s.y - s0.y).abs() > 1.0) {
+                moved.push(format!("{cmd} {s0:?} -> {s:?} at frame {f}"));
+            }
+        }
+    }
+    assert!(opened >= 6, "only {opened} instrument windows opened");
+    assert!(opened >= 6, "only {opened} instrument windows opened");
+    assert!(moved.is_empty(), "windows that changed size by themselves:\n{}", moved.join("\n"));
+}

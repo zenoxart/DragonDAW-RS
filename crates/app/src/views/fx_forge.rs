@@ -577,7 +577,7 @@ pub fn body(ui: &mut Ui, def: &EffectDef, params: &BTreeMap<String, f32>, live: 
             f.p.image(ct.id(), r, uv, Color32::WHITE);
         }
     }
-    if motion && live.enabled {
+    if motion && live.enabled && super::widgets::live(&ctx) {
         ctx.request_repaint_after(std::time::Duration::from_millis(33));
     }
     f.out
