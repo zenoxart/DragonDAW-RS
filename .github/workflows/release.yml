@@ -5,6 +5,12 @@ name: Release
 #   rolling `nightly` pre-release (replaced on each run);
 # - a version tag (e.g. `git tag v2.1.0 && git push --tags`) builds the same archives and publishes
 #   them as a versioned GitHub release.
+#
+# Windows signing (see packaging/windows/README.md) switches itself on when its secrets are set:
+# - WINDOWS_SIGN_PFX (the .pfx, base64) + WINDOWS_SIGN_PFX_PASSWORD, or
+# - ES_USERNAME, ES_PASSWORD, ES_CREDENTIAL_ID, ES_TOTP_SECRET (SSL.com eSigner, a cloud certificate).
+# Without them the build is unsigned, as before. The Windows build also makes an .msix for the
+# Microsoft Store (a workflow artifact, not part of the release: the Store signs it).
 
 on:
   push:
@@ -45,6 +51,9 @@ jobs:
       )
     permissions:
       contents: read
+    env:
+      HAS_SIGN_PFX: ${{ secrets.WINDOWS_SIGN_PFX != '' }}
+      HAS_ESIGNER: ${{ secrets.ES_USERNAME != '' }}
     strategy:
       fail-fast: false
       matrix:
@@ -104,6 +113,57 @@ jobs:
           else
             cargo build --release --locked --target ${{ matrix.target }} -p dragon-daw -p dragon-cli
           fi
+      # Signing: the executables get the publisher's name, so Windows shows who made them and SmartScreen
+      # can build up their reputation. Either a certificate file …
+      - name: Sign (certificate file)
+        if: runner.os == 'Windows' && env.HAS_SIGN_PFX == 'true'
+        shell: pwsh
+        env:
+          PFX_B64: ${{ secrets.WINDOWS_SIGN_PFX }}
+          PFX_PASSWORD: ${{ secrets.WINDOWS_SIGN_PFX_PASSWORD }}
+        run: |
+          $pfx = Join-Path $env:RUNNER_TEMP "sign.pfx"
+          [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:PFX_B64))
+          try {
+            ./packaging/windows/sign.ps1 -Pfx $pfx -Password $env:PFX_PASSWORD `
+              -Files "target/${{ matrix.target }}/release/dragon-daw.exe", "target/${{ matrix.target }}/release/dragon.exe"
+          } finally { Remove-Item -Force $pfx }
+      # … or a cloud certificate at SSL.com (eSigner), for certificates that can't be a file any more.
+      - name: Sign dragon-daw.exe (SSL.com eSigner)
+        if: runner.os == 'Windows' && env.HAS_ESIGNER == 'true'
+        uses: sslcom/esigner-codesign@cf5f6c1d38ad10f47e3ed9aca873f429b1a8d85b # v1.3.2
+        with:
+          command: sign
+          username: ${{ secrets.ES_USERNAME }}
+          password: ${{ secrets.ES_PASSWORD }}
+          credential_id: ${{ secrets.ES_CREDENTIAL_ID }}
+          totp_secret: ${{ secrets.ES_TOTP_SECRET }}
+          file_path: ${{ github.workspace }}/target/${{ matrix.target }}/release/dragon-daw.exe
+          override: true
+          malware_block: false
+          clean_logs: true
+      - name: Sign dragon.exe (SSL.com eSigner)
+        if: runner.os == 'Windows' && env.HAS_ESIGNER == 'true'
+        uses: sslcom/esigner-codesign@cf5f6c1d38ad10f47e3ed9aca873f429b1a8d85b # v1.3.2
+        with:
+          command: sign
+          username: ${{ secrets.ES_USERNAME }}
+          password: ${{ secrets.ES_PASSWORD }}
+          credential_id: ${{ secrets.ES_CREDENTIAL_ID }}
+          totp_secret: ${{ secrets.ES_TOTP_SECRET }}
+          file_path: ${{ github.workspace }}/target/${{ matrix.target }}/release/dragon.exe
+          override: true
+          malware_block: false
+          clean_logs: true
+      - name: Check the signatures
+        if: runner.os == 'Windows' && (env.HAS_SIGN_PFX == 'true' || env.HAS_ESIGNER == 'true')
+        shell: pwsh
+        run: |
+          foreach ($f in "dragon-daw.exe", "dragon.exe") {
+            $sig = Get-AuthenticodeSignature "target/${{ matrix.target }}/release/$f"
+            if ($sig.Status -ne "Valid") { throw "$f is not validly signed: $($sig.Status) $($sig.StatusMessage)" }
+            Write-Host "$f signed by $($sig.SignerCertificate.Subject)"
+          }
       - name: Package
         shell: bash
         run: |
@@ -128,6 +188,7 @@ jobs:
               || echo "::warning::ffmpeg could not be bundled (video import will offer to download it)"
             7z a -tzip "$DIR.zip" "$DIR" > /dev/null
             echo "ASSET=$DIR.zip" >> "$GITHUB_ENV"
+            echo "APP_DIR=$DIR" >> "$GITHUB_ENV"
           else
             if [ "${{ runner.os }}" = "Linux" ]; then
               # Ship ffmpeg on Linux too (BtbN's static LGPL build), found in ffmpeg/ beside the app.
@@ -148,6 +209,30 @@ jobs:
           name: ${{ matrix.name }}
           path: ${{ env.ASSET }}
           if-no-files-found: error
+      # The Microsoft Store package: unsigned on purpose (the Store signs it, and Store installs show no
+      # SmartScreen warning). Its identity comes from repository variables set to the values Partner
+      # Center shows for the reserved app; see packaging/windows/README.md.
+      - name: Microsoft Store package (MSIX)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          MSIX_IDENTITY_NAME: ${{ vars.MSIX_IDENTITY_NAME }}
+          MSIX_PUBLISHER: ${{ vars.MSIX_PUBLISHER }}
+          MSIX_PUBLISHER_DISPLAY_NAME: ${{ vars.MSIX_PUBLISHER_DISPLAY_NAME }}
+        run: |
+          $version = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"' | Select-Object -First 1).Matches[0].Groups[1].Value
+          $opts = @{ AppDir = $env:APP_DIR; Version = $version; Out = "$env:APP_DIR.msix" }
+          if ($env:MSIX_IDENTITY_NAME) { $opts.IdentityName = $env:MSIX_IDENTITY_NAME }
+          if ($env:MSIX_PUBLISHER) { $opts.Publisher = $env:MSIX_PUBLISHER }
+          if ($env:MSIX_PUBLISHER_DISPLAY_NAME) { $opts.PublisherDisplay = $env:MSIX_PUBLISHER_DISPLAY_NAME }
+          ./packaging/windows/make-msix.ps1 @opts
+          "MSIX=$env:APP_DIR.msix" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: runner.os == 'Windows'
+        with:
+          name: microsoft-store-msix
+          path: ${{ env.MSIX }}
+          if-no-files-found: error
 
   publish:
     name: Publish release
@@ -164,7 +249,8 @@ jobs:
           path: dist
           merge-multiple: true
       - name: Checksums
-        run: cd dist && sha256sum * > SHA256SUMS.txt
+        # The Store package is for Partner Center, not for download.
+        run: rm -f dist/*.msix && cd dist && sha256sum * > SHA256SUMS.txt
       # Signed proof that these files were built by this workflow from this repository.
       # Check a download with: gh attestation verify <file> --repo zenoxart/DragonDAW-RS
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
@@ -199,7 +285,8 @@ jobs:
           path: dist
           merge-multiple: true
       - name: Checksums
-        run: cd dist && sha256sum * > SHA256SUMS.txt
+        # The Store package is for Partner Center, not for download.
+        run: rm -f dist/*.msix && cd dist && sha256sum * > SHA256SUMS.txt
       # Signed proof that these files were built by this workflow from this repository.
       # Check a download with: gh attestation verify <file> --repo zenoxart/DragonDAW-RS
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2

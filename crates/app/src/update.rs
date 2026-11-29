@@ -276,9 +276,26 @@ pub struct UpdateUi {
     pub popup: bool,
 }
 
+/// Whether this copy was installed from the Microsoft Store (an MSIX package): Windows keeps packaged
+/// apps under `…\WindowsApps\` (read-only), and the Store updates them, so the app must not.
+pub fn store_install() -> bool {
+    cfg!(windows) && std::env::current_exe().map(|e| is_store_path(&e)).unwrap_or(false)
+}
+
+fn is_store_path(exe: &Path) -> bool {
+    let p = exe.to_string_lossy().to_ascii_lowercase().replace('\\', "/");
+    p.contains("/windowsapps/")
+}
+
 /// Checks in the background; `manual` = the user asked (Help › Check for updates).
 pub fn start_check(st: &mut State, manual: bool) {
     if st.ui.update.checking.is_some() {
+        return;
+    }
+    if store_install() {
+        if manual {
+            st.toast("This copy of Dragon DAW comes from the Microsoft Store, which keeps it up to date", Severity::Info);
+        }
         return;
     }
     let build = Build::current();
@@ -485,6 +502,13 @@ fn mb(bytes: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn store_installs_are_recognised_by_their_folder() {
+        assert!(is_store_path(Path::new(r"C:\Program Files\WindowsApps\ZenoxArt.DragonDAW_2.0.0.0_x64__abc\dragon-daw.exe")));
+        assert!(is_store_path(Path::new("/c/Program Files/windowsapps/x/dragon-daw.exe")));
+        assert!(!is_store_path(Path::new(r"C:\Tools\dragon-daw\dragon-daw.exe")));
+    }
     use serde_json::json;
 
     fn rel(tag: &str, pre: bool, sha: &str, assets: &[&str]) -> Value {

@@ -1,0 +1,72 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Dragon DAW as an MSIX package, for the Microsoft Store (see packaging/windows/README.md).
+  The release workflow fills in the $…$ fields:
+    $IDENTITY_NAME$       Package/Identity/Name from Partner Center (repository variable MSIX_IDENTITY_NAME)
+    $PUBLISHER$           Package/Identity/Publisher from Partner Center (MSIX_PUBLISHER), e.g. CN=…
+    $PUBLISHER_DISPLAY$   the publisher's display name (MSIX_PUBLISHER_DISPLAY_NAME)
+    $VERSION$             major.minor.patch.0 from Cargo.toml (the Store wants the last part 0)
+-->
+<Package
+  xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
+  xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
+  xmlns:uap5="http://schemas.microsoft.com/appx/manifest/uap/windows10/5"
+  xmlns:desktop="http://schemas.microsoft.com/appx/manifest/desktop/windows10"
+  xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
+  IgnorableNamespaces="uap uap5 desktop rescap">
+
+  <Identity Name="$IDENTITY_NAME$" Publisher="$PUBLISHER$" Version="$VERSION$" ProcessorArchitecture="x64" />
+
+  <Properties>
+    <DisplayName>Dragon DAW</DisplayName>
+    <PublisherDisplayName>$PUBLISHER_DISPLAY$</PublisherDisplayName>
+    <Logo>Assets\StoreLogo.png</Logo>
+    <Description>Record, make beats, mix and master – fully offline.</Description>
+  </Properties>
+
+  <Dependencies>
+    <TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.17763.0" MaxVersionTested="10.0.26100.0" />
+  </Dependencies>
+
+  <Resources>
+    <Resource Language="en-us" />
+  </Resources>
+
+  <Applications>
+    <Application Id="DragonDAW" Executable="dragon-daw.exe" EntryPoint="Windows.FullTrustApplication">
+      <uap:VisualElements
+        DisplayName="Dragon DAW"
+        Description="Record, make beats, mix and master – fully offline."
+        BackgroundColor="transparent"
+        Square150x150Logo="Assets\Square150x150Logo.png"
+        Square44x44Logo="Assets\Square44x44Logo.png">
+        <uap:DefaultTile Wide310x150Logo="Assets\Wide310x150Logo.png" ShortName="Dragon DAW" />
+      </uap:VisualElements>
+      <Extensions>
+        <!-- Double-clicking a project opens it in Dragon DAW. -->
+        <uap:Extension Category="windows.fileTypeAssociation">
+          <uap:FileTypeAssociation Name="dragonproject">
+            <uap:DisplayName>Dragon DAW project</uap:DisplayName>
+            <uap:Logo>Assets\Square44x44Logo.png</uap:Logo>
+            <uap:SupportedFileTypes>
+              <uap:FileType>.dragon</uap:FileType>
+            </uap:SupportedFileTypes>
+          </uap:FileTypeAssociation>
+        </uap:Extension>
+        <!-- The command-line tool, as `dragon` in any terminal. -->
+        <uap5:Extension Category="windows.appExecutionAlias" Executable="dragon.exe" EntryPoint="Windows.FullTrustApplication">
+          <uap5:AppExecutionAlias desktop:Subsystem="console">
+            <uap5:ExecutionAlias Alias="dragon.exe" />
+          </uap5:AppExecutionAlias>
+        </uap5:Extension>
+      </Extensions>
+    </Application>
+  </Applications>
+
+  <Capabilities>
+    <!-- A desktop app: plugins, ASIO drivers and the user's files work as in the zip version. -->
+    <rescap:Capability Name="runFullTrust" />
+    <!-- Recording: Windows lists the app under Privacy › Microphone. -->
+    <DeviceCapability Name="microphone" />
+  </Capabilities>
+</Package>

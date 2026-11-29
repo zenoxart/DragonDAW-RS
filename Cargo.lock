@@ -1151,7 +1151,7 @@ checksum = "d8b14ccef22fc6f5a8f4d7d768562a182c04ce9a3b3157b91390b52ddfdf1a76"
 
 [[package]]
 name = "dragon-cli"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "dragon-engine",
  "serde_json",
@@ -1159,7 +1159,7 @@ dependencies = [
 
 [[package]]
 name = "dragon-daw"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "ab_glyph",
  "dragon-engine",
@@ -1182,7 +1182,7 @@ dependencies = [
 
 [[package]]
 name = "dragon-engine"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "clap-sys",
  "cpal",
@@ -1210,7 +1210,7 @@ dependencies = [
 
 [[package]]
 name = "dragon-test-plugins"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "clap-sys",
  "dragon-engine",
@@ -3389,7 +3389,7 @@ dependencies = [
 
 [[package]]
 name = "redhive-client-framework"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "chrono",
  "dirs",
@@ -3405,7 +3405,7 @@ dependencies = [
 
 [[package]]
 name = "redhive-contracts"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "redhive-monads",
  "serde",
@@ -3415,7 +3415,7 @@ dependencies = [
 
 [[package]]
 name = "redhive-monads"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "serde",
  "serde_json",
