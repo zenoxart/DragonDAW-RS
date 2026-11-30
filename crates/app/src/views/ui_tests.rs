@@ -2375,7 +2375,9 @@ fn effect_windows_keep_their_size() {
 #[test]
 fn instrument_windows_keep_their_size() {
     let (mut moved, mut opened) = (Vec::new(), 0);
-    for cmd in ["add.synth", "add.fm", "add.organ", "add.bass808", "add.ensemble", "add.granular_inst", "add.sampler"] {
+    // Only commands that open their window straight away: "add.sampler" asks for a file first, and a
+    // real file dialog in a test hangs on Windows (it waits for a click) and panics on macOS.
+    for cmd in ["add.synth", "add.fm", "add.organ", "add.bass808", "add.ensemble", "add.granular_inst"] {
         let mut h = Harness::new();
         let ctx = h.ctx.clone();
         if !crate::commands::execute(&mut h.st, cmd, &ctx) {
@@ -2398,7 +2400,7 @@ fn instrument_windows_keep_their_size() {
             }
         }
     }
-    assert!(opened >= 6, "only {opened} instrument windows opened");
+    assert!(opened >= 5, "only {opened} instrument windows opened");
     assert!(opened >= 6, "only {opened} instrument windows opened");
     assert!(moved.is_empty(), "windows that changed size by themselves:\n{}", moved.join("\n"));
 }
