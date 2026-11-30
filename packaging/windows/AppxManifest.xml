@@ -11,9 +11,9 @@
   xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
   xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
   xmlns:uap5="http://schemas.microsoft.com/appx/manifest/uap/windows10/5"
-  xmlns:desktop="http://schemas.microsoft.com/appx/manifest/desktop/windows10"
+  xmlns:desktop4="http://schemas.microsoft.com/appx/manifest/desktop/windows10/4"
   xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
-  IgnorableNamespaces="uap uap5 desktop rescap">
+  IgnorableNamespaces="uap uap5 desktop4 rescap">
 
   <Identity Name="$IDENTITY_NAME$" Publisher="$PUBLISHER$" Version="$VERSION$" ProcessorArchitecture="x64" />
 
@@ -55,7 +55,7 @@
         </uap:Extension>
         <!-- The command-line tool, as `dragon` in any terminal. -->
         <uap5:Extension Category="windows.appExecutionAlias" Executable="dragon.exe" EntryPoint="Windows.FullTrustApplication">
-          <uap5:AppExecutionAlias desktop:Subsystem="console">
+          <uap5:AppExecutionAlias desktop4:Subsystem="console">
             <uap5:ExecutionAlias Alias="dragon.exe" />
           </uap5:AppExecutionAlias>
         </uap5:Extension>
