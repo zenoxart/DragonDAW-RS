@@ -1,6 +1,7 @@
 //! The editors and panels of Dragon DAW.
 
 pub mod album;
+pub mod album_match;
 pub mod analog;
 pub mod automation;
 pub mod balance;

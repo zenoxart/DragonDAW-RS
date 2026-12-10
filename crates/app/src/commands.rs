@@ -199,6 +199,8 @@ const TABLE: &[(&str, &str, &str, i32, &str)] = &[
     ("add.recording", "Recording channel", "Add", 2, ""),
     ("add.vca", "VCA fader", "Add", 2, ""),
     ("mixer.autobalance", "Auto-balance all mixer channels", "Tools", 2, ""),
+    ("album.analyse", "Album: analyse every song against the reference", "Tools", 2, ""),
+    ("album.match", "Album: build each song's match chain", "Tools", 2, ""),
     ("add.marker", "Time marker", "Add", 3, "Alt+T"),
     ("view.playlist", "Playlist", "View", 0, "F5"),
     ("view.rack", "Channel rack", "View", 0, "F6"),
@@ -1189,6 +1191,15 @@ pub fn execute(st: &mut State, id: &str, ctx: &egui::Context) -> bool {
                 let n = p.mixer.channels.len() + 1;
                 p.add_mixer_channel(&format!("Bus {n}"))
             })
+        }
+        "album.analyse" | "album.match" => {
+            if st.session.project.mode != "album" {
+                st.toast("Album analysis works in album projects – start one as “Album master”", Severity::Info);
+            } else if id == "album.analyse" {
+                crate::views::album_match::start_analysis(st);
+            } else {
+                crate::views::album_match::start_build(st);
+            }
         }
         "mixer.autobalance" => {
             st.start_auto_balance();

@@ -25,6 +25,7 @@
 // DSP code indexes several parallel buffers by sample position; iterator chains would obscure it.
 #![allow(clippy::needless_range_loop, clippy::should_implement_trait, clippy::type_complexity)]
 
+pub mod album_match;
 pub mod analysis;
 pub mod balance;
 pub mod dsp;

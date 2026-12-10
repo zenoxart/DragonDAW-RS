@@ -600,6 +600,8 @@ pub struct State {
     pub templates_open: bool,
     /// Album loudness matching running in the background.
     pub album_job: Option<BalanceJob>,
+    /// Album mastering: analysis table and match assistant.
+    pub album_match: crate::views::album_match::MatchState,
     /// Audio watchdog: the callback count last seen, when it last moved, the last restart, and whether the
     /// device was lost (then it is retried until it comes back).
     pub audio_watch: (u64, Instant, Option<Instant>, bool),
@@ -738,6 +740,7 @@ impl State {
             balance_report: None,
             templates_open: false,
             album_job: None,
+            album_match: Default::default(),
         };
         st.open_midi();
         st.session.force_recompile();

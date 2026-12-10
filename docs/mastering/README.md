@@ -1,6 +1,6 @@
 # Mastering
 
-The Mastering tab: the master chain as a signal flow with gain reduction, loudness (LUFS, true peak, LRA), the spectrum, a reference track comparison with loudness-matched A/B, and album projects with loudness matching.
+The Mastering tab: the master chain as a signal flow with gain reduction, loudness (LUFS, true peak, LRA), the spectrum, a reference track comparison with loudness-matched A/B, and album projects with loudness matching, an analysis of every song against the reference and a match assistant.
 
 ## How it works
 
@@ -22,5 +22,29 @@ produce.
 **Reference comparison.** Loudness (integrated, short-term maximum, loudness range), RMS, sample and true peak, crest
 factor and PLR (peak to loudness ratio), stereo width and correlation, and a third-octave tonal balance. The balance is
 measured relative to each signal's own loudness, so it compares the *shape* of the spectra, not their level.
+
+**Album analysis.** In album projects, *Analyse album* renders the album once (each song through its own channel, the
+album bus and the master chain) and measures every song like the reference comparison does: LUFS, short-term maximum,
+LRA, RMS, true peak, crest factor, PLR, side/mid level, correlation and the level of six ranges (sub, bass, low mids,
+mids, presence, air – each relative to the song's own loudness). The table shows the reference, the album median and
+every song; *Δ to target* shows the differences, and values outside the assistant's range are marked.
+
+**Match assistant.** It builds each song its own chain with only what that song needs to come closer to the target, for
+every value further away than the *range* (± dB): an EQ band per range that is off, a limiter (crest factor too high)
+or a transient shaper (too low) for dynamics, an imager or utility for the width, a gain for the level. *Strength* is
+how much of the difference it corrects. Modes:
+
+| Mode | Target |
+|---|---|
+| Match the reference | the reference's values |
+| Album glue | the album median – songs come closer to each other, no reference needed |
+| Halfway | halfway between the album median and the reference |
+
+The EQ bands are fitted together (a shelf also moves its neighbours), dynamics come first so the EQ sees the result.
+Each song's level evens out against the album median; the album as a whole moves to the reference's loudness with one
+gain on the album bus, before the master chain. The chain is then rendered and checked: the slope of the transient
+shaper and what the master chain changes on the level are learned from that and corrected once more. Changing mode,
+range, strength or what it may touch re-plans instantly; *keep* leaves a song as it is. Everything is one undo step;
+*Remove chains* takes the inserts out again (they are named "Album match · …").
 
 [Export](../export/README.md) · [Manual](../README.md)

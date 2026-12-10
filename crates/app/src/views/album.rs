@@ -226,6 +226,7 @@ pub fn show(ui: &mut Ui, st: &mut State) {
             .small()
             .color(theme::TEXT_DIM),
     );
+    super::album_match::show(ui, st);
 }
 
 #[cfg(test)]
