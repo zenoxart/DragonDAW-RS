@@ -229,6 +229,7 @@ pub fn write_flac(path: &Path, d: &AudioData, bits: u32, mono: bool, dither: boo
     std::fs::write(path, bytes).map_err(|e| EngineError::Io(e.to_string()))
 }
 
+#[cfg_attr(not(feature = "lossy"), allow(dead_code))]
 fn mono_mix(d: &AudioData) -> Vec<f32> {
     d.l.iter().zip(&d.r).map(|(a, b)| (a + b) * 0.5).collect()
 }

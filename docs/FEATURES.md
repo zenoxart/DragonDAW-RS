@@ -218,3 +218,5 @@ against the in-repo test plugins on an X11 server (Xvfb), not against commercial
 streams, the recorder thread, `midir` inputs) compiles and is exercised through the same `Renderer` the tests
 cover. Without a device the app falls back to a silent clock. Before relying on recording, test it on your
 machine.
+
+| Stock effects as VST3 (“Dragon Stock.vst3”) | ✅ | Every stock effect (except the convolver) as a VST3 class for other hosts: parameters with names/units/value texts, automation, state, tempo/position, latency, sidechain – `crates/stock-vst3`; shipped in the release zips under `VST3/` |

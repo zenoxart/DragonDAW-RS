@@ -1,0 +1,19 @@
+[package]
+name = "dragon-stock-vst3"
+description = "Dragon DAW's stock effects as one VST3 bundle, for use in other hosts."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+name = "dragon_stock"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+dragon-engine = { path = "../engine", default-features = false }
+vst3 = "0.3"
+
+[dev-dependencies]
+dragon-engine = { workspace = true }
+tempfile = "3"

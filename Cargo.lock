@@ -1209,6 +1209,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "dragon-stock-vst3"
+version = "2.1.0"
+dependencies = [
+ "dragon-engine",
+ "tempfile",
+ "vst3",
+]
+
+[[package]]
 name = "dragon-test-plugins"
 version = "2.1.0"
 dependencies = [

@@ -7,6 +7,7 @@ members = [
     "crates/engine",
     "crates/app",
     "crates/test-plugins",
+    "crates/stock-vst3",
     "tools/dragon-cli",
 ]
 default-members = [

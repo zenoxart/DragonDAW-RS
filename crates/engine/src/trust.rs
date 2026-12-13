@@ -93,8 +93,13 @@ fn in_standard_folder(path: &Path) -> bool {
     if path.components().any(|c| matches!(c, std::path::Component::ParentDir | std::path::Component::CurDir)) {
         return false;
     }
-    let k = key(path);
-    crate::plugins::default_paths().iter().any(|r| k.starts_with(key(r)))
+    #[cfg(feature = "plugins")]
+    {
+        let k = key(path);
+        crate::plugins::default_paths().iter().any(|r| k.starts_with(key(r)))
+    }
+    #[cfg(not(feature = "plugins"))]
+    false
 }
 
 /// The file to load for a project's plugin: its own path when that is allowed, else the same plugin
