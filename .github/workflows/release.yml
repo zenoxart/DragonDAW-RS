@@ -176,13 +176,18 @@ jobs:
           cp "target/${{ matrix.target }}/release/dragon${{ matrix.ext }}" "$DIR/"
           cp README.md LICENSE NOTICE "$DIR/"
           [ -d crates/app/assets ] && cp -r crates/app/assets "$DIR/assets" || true
-          # The stock effects as a VST3 bundle for other hosts (copy "Dragon Stock.vst3" into the VST3 folder).
-          if [ "${{ runner.os }}" = "Windows" ]; then
-            mkdir -p "$DIR/VST3/Dragon Stock.vst3/Contents/x86_64-win"
-            cp "target/${{ matrix.target }}/release/dragon_stock.dll" "$DIR/VST3/Dragon Stock.vst3/Contents/x86_64-win/Dragon Stock.vst3"
-          elif [ "${{ runner.os }}" = "Linux" ]; then
-            mkdir -p "$DIR/VST3/Dragon Stock.vst3/Contents/x86_64-linux"
-            cp "target/${{ matrix.target }}/release/libdragon_stock.so" "$DIR/VST3/Dragon Stock.vst3/Contents/x86_64-linux/Dragon Stock.so"
+          # The stock effects as VST3 plugins for other hosts, one bundle per effect (packaging/vst3/plugins.txt).
+          if [ "${{ runner.os }}" = "Windows" ] || [ "${{ runner.os }}" = "Linux" ]; then
+            while IFS= read -r n; do
+              [ -z "$n" ] && continue
+              if [ "${{ runner.os }}" = "Windows" ]; then
+                mkdir -p "$DIR/VST3/$n.vst3/Contents/x86_64-win"
+                cp "target/${{ matrix.target }}/release/dragon_stock.dll" "$DIR/VST3/$n.vst3/Contents/x86_64-win/$n.vst3"
+              else
+                mkdir -p "$DIR/VST3/$n.vst3/Contents/x86_64-linux"
+                cp "target/${{ matrix.target }}/release/libdragon_stock.so" "$DIR/VST3/$n.vst3/Contents/x86_64-linux/$n.so"
+              fi
+            done < packaging/vst3/plugins.txt
           fi
           if [ "${{ runner.os }}" = "Windows" ]; then
             # Video import needs ffmpeg: ship the LGPL build next to the app (found in ffmpeg\ beside it).

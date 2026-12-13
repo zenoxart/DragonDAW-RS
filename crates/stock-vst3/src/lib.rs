@@ -15,18 +15,64 @@
 
 use dragon_engine::effects::{self, Effect, EffectDef, ParamKind};
 use std::ffi::{c_char, c_void};
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 use vst3::Steinberg::Vst::*;
 use vst3::Steinberg::*;
 use vst3::{Class, ComPtr, ComRef, ComWrapper};
 
+pub mod gui;
+mod raster;
+#[path = "../../app/src/theme.rs"]
+#[allow(dead_code)]
+mod theme;
+mod view;
+mod views;
+
 /// Effects that can't run outside a project.
 const LEFT_OUT: &[&str] = &["convolver"];
 
-/// The effects in the bundle, in registry order.
-pub fn effects() -> Vec<&'static EffectDef> {
+/// Every effect the library can be, in registry order.
+pub fn all_effects() -> Vec<&'static EffectDef> {
     effects::registry().iter().filter(|d| !LEFT_OUT.contains(&d.id)).collect()
+}
+
+/// The effects this copy of the library offers. Installed as one bundle per effect ("Dragon Lodestone.vst3"),
+/// a copy offers only the effect its file is named after, so each shows up in the host as a plugin of its
+/// own; under any other name ("Dragon Stock.vst3") it offers all of them.
+pub fn effects() -> Vec<&'static EffectDef> {
+    let all = all_effects();
+    if let Some(stem) = module_stem() {
+        let one: Vec<_> = all.iter().copied().filter(|d| display_name(d).eq_ignore_ascii_case(&stem)).collect();
+        if !one.is_empty() {
+            return one;
+        }
+    }
+    all
+}
+
+/// File name of this library without extension.
+#[cfg(windows)]
+fn module_stem() -> Option<String> {
+    use windows_sys::Win32::Foundation::HMODULE;
+    use windows_sys::Win32::System::LibraryLoader::{GetModuleFileNameW, GetModuleHandleExW, GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT};
+    static STEM: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    STEM.get_or_init(|| unsafe {
+        let mut h: HMODULE = std::ptr::null_mut();
+        if GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, module_stem as usize as *const u16, &mut h) == 0 {
+            return None;
+        }
+        let mut buf = [0u16; 1024];
+        let n = GetModuleFileNameW(h, buf.as_mut_ptr(), buf.len() as u32) as usize;
+        let path = std::path::PathBuf::from(String::from_utf16_lossy(&buf[..n]));
+        path.file_stem().map(|s| s.to_string_lossy().into_owned())
+    })
+    .clone()
+}
+
+#[cfg(not(windows))]
+fn module_stem() -> Option<String> {
+    None
 }
 
 /// Stable class id per effect: "DRAGSTCK" + a hash of the effect id (FNV-1a, 64 bit).
@@ -87,13 +133,72 @@ impl Values {
     }
 }
 
+/// What the processor, the controller and the editor share.
+pub struct Shared {
+    pub def: &'static EffectDef,
+    pub(crate) values: Values,
+    handler: Mutex<Option<ComPtr<IComponentHandler>>>,
+    /// Gain reduction (dB) and output RMS (left, right) for the editor's meters, as f32 bits.
+    meters: [AtomicU32; 3],
+}
+
+unsafe impl Send for Shared {}
+unsafe impl Sync for Shared {}
+
+impl Shared {
+    pub fn plain(&self, i: usize, n: f64) -> f32 {
+        let p = &self.def.params[i];
+        let v = p.denormalize(n as f32);
+        match p.kind {
+            ParamKind::Choice(_) | ParamKind::Toggle => v.round(),
+            _ => v,
+        }
+    }
+    pub fn value(&self, i: usize) -> f64 {
+        self.values.get(i)
+    }
+    fn with_handler(&self, f: impl FnOnce(&ComPtr<IComponentHandler>)) {
+        if let Some(h) = self.handler.lock().unwrap().as_ref() {
+            f(h);
+        }
+    }
+    /// An edit from the editor: start of a gesture, a value, its end (the host records automation).
+    pub fn begin(&self, i: usize) {
+        self.with_handler(|h| unsafe {
+            h.beginEdit(i as ParamID);
+        });
+    }
+    pub fn perform(&self, i: usize, n: f64) {
+        self.values.set(i, n);
+        self.with_handler(|h| unsafe {
+            h.performEdit(i as ParamID, n);
+        });
+    }
+    pub fn end(&self, i: usize) {
+        self.with_handler(|h| unsafe {
+            h.endEdit(i as ParamID);
+        });
+    }
+    #[cfg(test)]
+    pub fn new_for_test(def: &'static EffectDef) -> Arc<Shared> {
+        Plugin::new(def).shared
+    }
+    pub fn gr(&self) -> f32 {
+        f32::from_bits(self.meters[0].load(Ordering::Relaxed))
+    }
+    pub fn level(&self) -> (f32, f32) {
+        (f32::from_bits(self.meters[1].load(Ordering::Relaxed)), f32::from_bits(self.meters[2].load(Ordering::Relaxed)))
+    }
+}
+
 struct Plugin {
+    shared: Arc<Shared>,
     def: &'static EffectDef,
-    values: Values,
     /// The running effect (created at the host's sample rate) and the values it last got.
     dsp: Mutex<Option<(Box<dyn Effect>, Vec<f64>)>>,
     rate: Mutex<f64>,
-    handler: Mutex<Option<ComPtr<IComponentHandler>>>,
+    /// Smoothed output power for the meters.
+    rms: Mutex<(f32, f32)>,
 }
 
 unsafe impl Send for Plugin {}
@@ -101,17 +206,17 @@ unsafe impl Sync for Plugin {}
 
 impl Plugin {
     fn new(def: &'static EffectDef) -> Self {
-        let values = Values(def.params.iter().map(|p| AtomicU64::new((p.normalize(p.default) as f64).to_bits())).collect());
-        Plugin { def, values, dsp: Mutex::new(None), rate: Mutex::new(44100.0), handler: Mutex::new(None) }
+        let mk = || Values(def.params.iter().map(|p| AtomicU64::new((p.normalize(p.default) as f64).to_bits())).collect());
+        let shared = Arc::new(Shared { def, values: mk(), handler: Mutex::new(None), meters: Default::default() });
+        Plugin { shared, def, dsp: Mutex::new(None), rate: Mutex::new(44100.0), rms: Mutex::new((0.0, 0.0)) }
+    }
+
+    fn vals(&self) -> &Values {
+        &self.shared.values
     }
 
     fn plain(&self, i: usize, n: f64) -> f32 {
-        let p = &self.def.params[i];
-        let v = p.denormalize(n as f32);
-        match p.kind {
-            ParamKind::Choice(_) | ParamKind::Toggle => v.round(),
-            _ => v,
-        }
+        self.shared.plain(i, n)
     }
 
     fn steps(&self, i: usize) -> i32 {
@@ -125,9 +230,9 @@ impl Plugin {
     /// (Re)creates the effect with the current values.
     fn build(&self) {
         let rate = *self.rate.lock().unwrap() as f32;
-        let params = self.def.params.iter().enumerate().map(|(i, p)| (p.id.to_string(), self.plain(i, self.values.get(i)))).collect();
+        let params = self.def.params.iter().enumerate().map(|(i, p)| (p.id.to_string(), self.plain(i, self.vals().get(i)))).collect();
         let e = effects::create(self.def.id, rate, &params);
-        let sent = (0..self.def.params.len()).map(|i| self.values.get(i)).collect();
+        let sent = (0..self.def.params.len()).map(|i| self.vals().get(i)).collect();
         *self.dsp.lock().unwrap() = e.map(|e| (e, sent));
     }
 
@@ -137,7 +242,7 @@ impl Plugin {
         let mut b = b"DRG1".to_vec();
         b.extend((self.def.params.len() as u32).to_le_bytes());
         for i in 0..self.def.params.len() {
-            b.extend(self.values.get(i).to_le_bytes());
+            b.extend(self.vals().get(i).to_le_bytes());
         }
         let mut written = 0;
         unsafe { s.write(b.as_mut_ptr() as *mut c_void, b.len() as i32, &mut written) }
@@ -157,7 +262,7 @@ impl Plugin {
         let n = u32::from_le_bytes([head[4], head[5], head[6], head[7]]) as usize;
         for i in 0..n {
             let Some(b) = read(8) else { break };
-            self.values.set(i, f64::from_le_bytes(b.try_into().unwrap()));
+            self.vals().set(i, f64::from_le_bytes(b.try_into().unwrap()));
         }
         kResultOk
     }
@@ -173,7 +278,7 @@ impl IPluginBaseTrait for Plugin {
     }
     unsafe fn terminate(&self) -> tresult {
         *self.dsp.lock().unwrap() = None;
-        *self.handler.lock().unwrap() = None;
+        *self.shared.handler.lock().unwrap() = None;
         kResultOk
     }
 }
@@ -300,7 +405,7 @@ impl IAudioProcessorTrait for Plugin {
                     let (mut off, mut v) = (0, 0.0);
                     let n = q.getPointCount();
                     if n > 0 && q.getPoint(n - 1, &mut off, &mut v) == kResultTrue {
-                        self.values.set(q.getParameterId() as usize, v);
+                        self.vals().set(q.getParameterId() as usize, v);
                     }
                 }
             }
@@ -308,7 +413,7 @@ impl IAudioProcessorTrait for Plugin {
         let Ok(mut guard) = self.dsp.try_lock() else { return kResultOk };
         let Some((fx, sent)) = guard.as_mut() else { return kResultOk };
         for (i, last) in sent.iter_mut().enumerate() {
-            let v = self.values.get(i);
+            let v = self.vals().get(i);
             if v != *last {
                 *last = v;
                 fx.set_param(self.def.params[i].id, self.plain(i, v));
@@ -356,6 +461,16 @@ impl IAudioProcessorTrait for Plugin {
             (a, c)
         });
         fx.process(l, r, sc);
+        // Meters for the editor: output RMS (≈300 ms) and gain reduction.
+        if let Ok(mut m) = self.rms.try_lock() {
+            let k = (-(n as f32) / (0.3 * *self.rate.try_lock().map(|r| *r).as_ref().unwrap_or(&44100.0) as f32)).exp();
+            let pw = |x: &[f32]| x.iter().map(|v| v * v).sum::<f32>() / n as f32;
+            m.0 = m.0 * k + pw(l) * (1.0 - k);
+            m.1 = m.1 * k + pw(r) * (1.0 - k);
+            self.shared.meters[0].store(fx.gain_reduction().to_bits(), Ordering::Relaxed);
+            self.shared.meters[1].store(m.0.sqrt().to_bits(), Ordering::Relaxed);
+            self.shared.meters[2].store(m.1.sqrt().to_bits(), Ordering::Relaxed);
+        }
         kResultOk
     }
     unsafe fn getTailSamples(&self) -> uint32 {
@@ -429,18 +544,21 @@ impl IEditControllerTrait for Plugin {
         self.def.params.get(id as usize).map(|p| p.normalize(v as f32) as f64).unwrap_or(v)
     }
     unsafe fn getParamNormalized(&self, id: ParamID) -> ParamValue {
-        self.values.get(id as usize)
+        self.vals().get(id as usize)
     }
     unsafe fn setParamNormalized(&self, id: ParamID, v: ParamValue) -> tresult {
-        self.values.set(id as usize, v);
+        self.vals().set(id as usize, v);
         kResultOk
     }
     unsafe fn setComponentHandler(&self, h: *mut IComponentHandler) -> tresult {
-        *self.handler.lock().unwrap() = ComRef::from_raw(h).map(|h| h.to_com_ptr());
+        *self.shared.handler.lock().unwrap() = ComRef::from_raw(h).map(|h| h.to_com_ptr());
         kResultOk
     }
-    unsafe fn createView(&self, _name: FIDString) -> *mut IPlugView {
-        std::ptr::null_mut()
+    unsafe fn createView(&self, name: FIDString) -> *mut IPlugView {
+        if !name.is_null() && std::ffi::CStr::from_ptr(name).to_bytes() != b"editor" {
+            return std::ptr::null_mut();
+        }
+        view::create(self.shared.clone())
     }
 }
 

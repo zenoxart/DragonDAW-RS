@@ -1213,8 +1213,11 @@ name = "dragon-stock-vst3"
 version = "2.1.0"
 dependencies = [
  "dragon-engine",
+ "egui",
+ "image",
  "tempfile",
  "vst3",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
