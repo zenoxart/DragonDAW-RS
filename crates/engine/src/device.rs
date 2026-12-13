@@ -39,16 +39,67 @@ pub fn hosts() -> Vec<String> {
     cpal::available_hosts().into_iter().map(|h| h.name().to_string()).collect()
 }
 
-fn host(name: Option<&str>) -> cpal::Host {
-    name.and_then(|n| cpal::available_hosts().into_iter().find(|h| h.name() == n)).and_then(|id| cpal::host_from_id(id).ok()).unwrap_or_else(cpal::default_host)
+/// One host object per driver type for the whole process. ASIO allows one loaded driver at a time and
+/// every ASIO host object tracks "its" driver: a second host (the device list in the Options) loaded and
+/// initialised the driver again under the running stream and, when that list was dropped, stopped and
+/// unloaded it – the interface then looped its last buffer and stayed blocked for other drivers.
+static HOSTS: Mutex<Vec<(String, Arc<cpal::Host>)>> = Mutex::new(Vec::new());
+
+fn host(name: Option<&str>) -> Arc<cpal::Host> {
+    let id = name.and_then(|n| cpal::available_hosts().into_iter().find(|h| h.name() == n)).unwrap_or_else(|| cpal::default_host().id());
+    let key = id.name().to_string();
+    let mut hosts = HOSTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some((_, h)) = hosts.iter().find(|(k, _)| *k == key) {
+        return h.clone();
+    }
+    let h = Arc::new(cpal::host_from_id(id).unwrap_or_else(|_| cpal::default_host()));
+    hosts.push((key, h.clone()));
+    h
+}
+
+fn is_asio(h: &cpal::Host) -> bool {
+    h.id().name() == "ASIO"
+}
+
+/// Device names per (host, input), with when they were listed: the Options list them every frame while
+/// a list is open, and listing ASIO drivers loads each of them.
+type NameCache = Vec<((String, bool), Instant, Vec<String>)>;
+static NAMES: Mutex<NameCache> = Mutex::new(Vec::new());
+
+fn device_names(host_name: Option<&str>, input: bool) -> Vec<String> {
+    let h = host(host_name);
+    let key = (h.id().name().to_string(), input);
+    let mut cache = NAMES.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let old = cache.iter().position(|(k, _, _)| *k == key);
+    if let Some(i) = old {
+        if cache[i].1.elapsed() < Duration::from_secs(3) {
+            return cache[i].2.clone();
+        }
+    }
+    let mut names: Vec<String> = if input { h.input_devices().map(|d| d.filter_map(|x| x.name().ok()).collect()) } else { h.output_devices().map(|d| d.filter_map(|x| x.name().ok()).collect()) }.unwrap_or_default();
+    // While an ASIO driver is in use the others can't be loaded to be listed: keep the ones seen before.
+    if is_asio(&h) {
+        if let Some(i) = old {
+            for n in &cache[i].2 {
+                if !names.contains(n) {
+                    names.push(n.clone());
+                }
+            }
+        }
+    }
+    match old {
+        Some(i) => cache[i] = (key, Instant::now(), names.clone()),
+        None => cache.push((key, Instant::now(), names.clone())),
+    }
+    names
 }
 
 pub fn output_devices(host_name: Option<&str>) -> Vec<String> {
-    host(host_name).output_devices().map(|d| d.filter_map(|x| x.name().ok()).collect()).unwrap_or_default()
+    device_names(host_name, false)
 }
 
 pub fn input_devices(host_name: Option<&str>) -> Vec<String> {
-    host(host_name).input_devices().map(|d| d.filter_map(|x| x.name().ok()).collect()).unwrap_or_default()
+    device_names(host_name, true)
 }
 
 /// Commands from the UI to the audio thread.
@@ -263,7 +314,17 @@ impl AudioEngine {
         }
         .ok_or_else(|| EngineError::Device("no audio output device".into()))?;
         let def = out_dev.default_output_config().map_err(|e| EngineError::Device(e.to_string()))?;
-        let rate = cfg.sample_rate.unwrap_or(def.sample_rate().0);
+        let asio = is_asio(&h);
+        // A rate the device can't run (one picked for another driver: WASAPI shared mode only runs the
+        // rate set in Windows) falls back to the device's own instead of leaving the output silent.
+        let rate = match cfg.sample_rate {
+            Some(r) if out_dev.supported_output_configs().map(|mut c| c.any(|x| x.min_sample_rate().0 <= r && r <= x.max_sample_rate().0)).unwrap_or(true) => r,
+            Some(r) => {
+                tracing::warn!("{r} Hz is not supported by the output – using its own {} Hz", def.sample_rate().0);
+                def.sample_rate().0
+            }
+            None => def.sample_rate().0,
+        };
         let channels = def.channels().max(1);
         // A fixed buffer the driver can't do (ASIO drivers report their range) is clamped to its range.
         let buffer = match (cfg.buffer, def.buffer_size()) {
@@ -274,7 +335,11 @@ impl AudioEngine {
         let config = cpal::StreamConfig { channels, sample_rate: cpal::SampleRate(rate), buffer_size: buffer };
 
         // Input (optional).
+        let out_name = out_dev.name().unwrap_or_default();
         let in_dev = match &cfg.input {
+            // ASIO: input and output are one driver and must share one device object – a second one
+            // re-created the driver's buffers for itself and cut the other stream off.
+            _ if asio && cfg.input.as_ref().is_none_or(|n| *n == out_name) => Some(out_dev.clone()),
             Some(n) => h.input_devices().ok().and_then(|mut d| d.find(|x| x.name().ok().as_deref() == Some(n))),
             None => h.default_input_device(),
         };
@@ -285,7 +350,7 @@ impl AudioEngine {
         let mut input_name = None;
         let mut input_error = None;
         match in_dev {
-            Some(dev) => match open_input(&dev, rate, buffer, &input_buf, health.clone()) {
+            Some(dev) => match open_input(&dev, rate, buffer, asio, &input_buf, health.clone()) {
                 Ok((stream, ich)) => {
                     in_stream = Some(stream);
                     input_channels = ich;
@@ -601,13 +666,18 @@ type InputBuf = Arc<Mutex<Vec<VecDeque<f32>>>>;
 /// Opens `dev` for recording. Tries the engine's rate and buffer first, then the driver's buffer, then
 /// the device's own rate (resampled to the engine's) – WASAPI shared mode and many interfaces refuse a
 /// rate or a fixed buffer that differs from their own. Returns the stream and its channel count.
-fn open_input(dev: &cpal::Device, rate: u32, buffer: cpal::BufferSize, buf: &InputBuf, health: Arc<StreamHealth>) -> std::result::Result<(cpal::Stream, u16), String> {
+fn open_input(dev: &cpal::Device, rate: u32, buffer: cpal::BufferSize, asio: bool, buf: &InputBuf, health: Arc<StreamHealth>) -> std::result::Result<(cpal::Stream, u16), String> {
     let def = dev.default_input_config().map_err(|e| e.to_string())?;
     let ich = def.channels().max(1);
     let format = def.sample_format();
     let own = def.sample_rate().0;
-    let mut tries = vec![(rate, buffer), (rate, cpal::BufferSize::Default)];
-    if own != rate {
+    // ASIO runs input and output on one clock: another rate or buffer here would switch the driver
+    // under the output.
+    let mut tries = vec![(rate, buffer)];
+    if !asio {
+        tries.push((rate, cpal::BufferSize::Default));
+    }
+    if own != rate && !asio {
         tries.push((own, cpal::BufferSize::Default));
     }
     let mut last = String::from("no usable configuration");
